@@ -277,7 +277,7 @@ const DEFAULT_SETTINGS = {
   youtube: 'https://youtube.com',
   // Studio-specific features, hidden from the menus unless switched on in Admin → Settings → Features.
   show_membership: '0', // singers' membership: Membership page, Singer app, Member login, admin Members / fees
-  show_weekly_event: '0', // weekly singing event: Weekly Event page and admin Weekly Events
+  show_weekly_event: '1', // weekly singing event (on by default): Weekly Event page and admin Weekly Events
 };
 
 function seed() {
