@@ -1,4 +1,4 @@
-// Weekly event page – one simple form: phone (first time), I'm in / Not this week, solo + duet songs, Submit.
+// Weekly event page – one simple form: phone (first time), I'm in / I can't come, solo + duet songs, Submit.
 // After the studio publishes the line-up, each singer sees only their own songs; the video link appears afterwards.
 App.renderChrome('event');
 const $ = (id) => document.getElementById(id);
@@ -8,16 +8,33 @@ let ev = null;
 const fmtDay = (d) => App.fmtDate(d, { weekday: 'long', day: 'numeric', month: 'short' });
 const eventId = () => new URLSearchParams(location.search).get('id');
 
+const embedded = new URLSearchParams(location.search).has('embed');
+let active = [];
+
+// Tabs for all active events (e.g. Saturday and Sunday) so a singer can answer each one. Inside the Singer
+// App the app shows its own tabs, so they are left out there.
+function renderTabs() {
+  const show = !embedded && active.length > 1;
+  $('evTabs').hidden = !show;
+  if (!show) return;
+  $('evTabs').innerHTML = active.map((x) => {
+    const on = ev && x.id === ev.id;
+    return `<a class="ev-tab ${on ? 'on' : ''}" role="tab" aria-selected="${on}" href="?id=${x.id}">
+      <b>${esc(App.fmtDate(x.event_date, { weekday: 'long' }))}</b><small>${esc(App.fmtDate(x.event_date, { day: 'numeric', month: 'short' }))}</small></a>`;
+  }).join('');
+}
+
 async function load() {
   const id = eventId();
-  const r = await App.api(id ? `api/events/${encodeURIComponent(id)}` : 'api/events/current');
-  ev = r.event;
+  active = (await App.api('api/events/active').catch(() => ({ events: [] }))).events || [];
+  ev = id ? (await App.api(`api/events/${encodeURIComponent(id)}`)).event : active[0] || null;
+  renderTabs();
   if (!ev) {
     $('evTitle').textContent = 'Weekly Event';
     $('evWhen').textContent = 'No event has been posted yet – watch the WhatsApp group for this week\'s link.';
     return;
   }
-  if (!id) history.replaceState(null, '', `?id=${ev.id}`);
+  if (!id) history.replaceState(null, '', `?id=${ev.id}${embedded ? '&embed=1' : ''}`);
   document.title = ev.title;
   $('evTitle').textContent = ev.title;
   $('evWhen').innerHTML = `📅 ${esc(fmtDay(ev.event_date))}${ev.event_time ? ` · ⏰ ${esc(ev.event_time)}` : ''}${ev.venue ? `<br>📍 ${esc(ev.venue)}` : ''}<br><b>${ev.going_count}</b> singer${ev.going_count === 1 ? '' : 's'} in so far`;
@@ -110,7 +127,7 @@ $('joinForm').addEventListener('submit', async (e) => {
   const err = $('joinError');
   err.classList.add('hidden');
   const goingEl = document.querySelector('input[name=going]:checked');
-  if (!goingEl) { err.textContent = 'Tap "I\'m in" or "Not this week".'; err.classList.remove('hidden'); return; }
+  if (!goingEl) { err.textContent = 'Tap "I\'m in" or "I can\'t come".'; err.classList.remove('hidden'); return; }
   const going = goingEl.value === '1';
   const songs = (kind) => [...$(kind + 'Rows').querySelectorAll('.ev-row')].map((r) => ({
     title: r.querySelector('[data-k=title]').value.trim(), album: r.querySelector('[data-k=album]').value.trim(),
@@ -139,7 +156,8 @@ $('joinForm').addEventListener('submit', async (e) => {
 async function loadPast() {
   try {
     const { events } = await App.api('api/member/events');
-    const others = events.filter((x) => x.id !== ev.id && x.me && x.me.vote === 'yes');
+    // Past weeks only – the active events are in the tabs above.
+    const others = events.filter((x) => x.id !== ev.id && !active.some((a) => a.id === x.id) && x.me && x.me.vote === 'yes');
     $('pastCard').hidden = !others.length;
     $('pastList').innerHTML = others.map((x) => `<div class="ev-past">
       <a href="?id=${x.id}"><b>${esc(x.title)}</b></a> <small class="muted">${esc(fmtDay(x.event_date))} · ${x.me.lineup.length} song${x.me.lineup.length === 1 ? '' : 's'}</small>

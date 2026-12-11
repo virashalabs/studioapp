@@ -55,6 +55,13 @@ module.exports = function mountEvents(app, { notify, members }) {
       || db.prepare('SELECT * FROM events ORDER BY event_date DESC, id DESC LIMIT 1').get();
     res.json({ event: e ? eventView(e, memberFromReq(req)) : null, logged_in: !!memberFromReq(req) });
   });
+  // Active events = every event from today on that isn't finished (e.g. Saturday and Sunday), so singers can
+  // choose one, both or neither. Finished and past events are left out.
+  app.get('/api/events/active', (req, res) => {
+    const me = memberFromReq(req);
+    const list = db.prepare('SELECT * FROM events WHERE done = 0 AND event_date >= ? ORDER BY event_date, id').all(today());
+    res.json({ events: list.map((e) => eventView(e, me)), logged_in: !!me });
+  });
   app.get('/api/events/:id', (req, res) => {
     const e = getEvent(req.params.id);
     if (!e) return fail(res, 404, 'Event not found.');

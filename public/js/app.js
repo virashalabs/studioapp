@@ -40,9 +40,13 @@ async function boot() {
 async function refreshMe() { me = await App.api('api/member/me'); }
 
 // ---------- navigation ----------
+// The hash is "#view" or "#view:arg" – e.g. "#event:12" opens the tab of event 12.
+let routeArg = '';
 function route() {
   if (!me) return;
-  const key = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
+  const [hk, arg = ''] = location.hash.slice(1).split(':');
+  const key = VIEWS[hk] ? hk : 'home';
+  routeArg = key === hk ? arg : '';
   const v = VIEWS[key];
   $('viewTitle').textContent = v.title;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === (v.nav || key)));
@@ -51,7 +55,7 @@ function route() {
   if (v.frame) {
     $('view').classList.add('hidden');
     frame.classList.remove('hidden');
-    const src = new URL(v.frame + '?embed=1', location.href).href;
+    const src = new URL(v.frame + '?embed=1' + (routeArg ? '&id=' + encodeURIComponent(routeArg) : ''), location.href).href;
     if (frame.dataset.src !== src) { frame.dataset.src = src; frame.src = src; }
   } else {
     frame.classList.add('hidden');
@@ -156,19 +160,22 @@ async function requestUpgrade(key) {
 }
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-upgrade]'); if (b) { b.disabled = true; requestUpgrade(b.dataset.upgrade); } });
 
-const currentEvent = () => App.api('api/events/current').then((r) => r.event).catch(() => null);
+// All active events (e.g. Saturday and Sunday), soonest first.
+const activeEvents = () => App.api('api/events/active').then((r) => r.events || []).catch(() => []);
+const evDay = (ev) => App.fmtDate(ev.event_date, { weekday: 'long' });
+const evDate = (ev) => App.fmtDate(ev.event_date, { day: 'numeric', month: 'short' });
 
 // ---------- Dashboard ----------
 async function viewHome() {
   const m = me.member;
   const wc = weekCounts(m.month);
   const wk = Math.min(wc.weeks.length - 1, Math.floor((new Date().getDate() - 1) / 7));
-  const ev = await currentEvent();
-  const my = (ev && ev.me) || {};
+  const evs = await activeEvents();
   const plans = me.plans || [];
   const next = plans[plans.findIndex((p) => p.key === m.plan) + 1];
   $('view').innerHTML = `
     <section class="app-hello"><h2>Hi ${esc(m.name.split(' ')[0])} 👋</h2><p>${esc(m.member_no)} · ${monthName(m.month)}</p></section>
+    ${eventsCard(evs)}
     <section class="app-stats">
       <div><small>This week</small><b>${wc.weeks[wk]}</b><span>song${wc.weeks[wk] === 1 ? '' : 's'} · Wk ${wk + 1}</span></div>
       <div><small>This month</small><b>${m.month_count}</b><span>${m.plan_limit == null ? 'unlimited' : `of ${m.plan_limit}`}</span></div>
@@ -181,34 +188,45 @@ async function viewHome() {
     ${next ? `<section class="app-card app-promo"><div class="app-card-head"><h3>🚀 Sing more for less</h3></div>
       <p style="margin:0 0 4px">${m.over_limit ? `You've already sung <b>${m.month_count}</b> songs this month!` : 'Love singing? Go bigger:'}</p>${upgradeLadder(m, false)}
       <a class="btn btn-primary btn-block" href="#plans" style="margin-top:12px">See upgrade options</a></section>`
-      : `<section class="app-card">${upgradeLadder(m, false)}</section>`}
-    <section class="app-card"><div class="app-card-head"><h3>🎤 This week's event</h3><a href="#event">Open ›</a></div>
-      ${ev ? `<div class="app-ev-title"><b>${esc(ev.title)}</b><small>📅 ${esc(App.fmtDate(ev.event_date, { weekday: 'short', day: 'numeric', month: 'short' }))}${ev.event_time ? ` · ${esc(ev.event_time)}` : ''}</small></div>
-        ${eventStatus(ev, my)}` : '<p class="muted" style="margin:0">No event posted yet – watch the WhatsApp group.</p>'}</section>`;
+      : `<section class="app-card">${upgradeLadder(m, false)}</section>`}`;
+}
+
+// Every active event (Saturday, Sunday …) as a tappable box – shown near the top of the dashboard.
+function eventsCard(evs) {
+  const name = (ev) => (ev.title.toLowerCase().includes(evDay(ev).toLowerCase()) ? ev.title : `${evDay(ev)} – ${ev.title}`);
+  return `<section class="app-card"><div class="app-card-head"><h3>${evs.length > 1 ? '🎤 This week\'s events' : '🎤 This week\'s event'}</h3></div>
+    ${evs.length ? `<div class="app-ev-list">${evs.map((ev) => `<a class="app-ev-item" href="#event:${ev.id}">
+      <div class="app-ev-title"><b>${esc(name(ev))}</b><small>📅 ${esc(App.fmtDate(ev.event_date, { weekday: 'short', day: 'numeric', month: 'short' }))}${ev.event_time ? ` · ${esc(ev.event_time)}` : ''}</small></div>
+      ${eventStatus(ev, ev.me || {})}</a>`).join('')}</div>`
+      : '<p class="muted" style="margin:0">No event posted yet – watch the WhatsApp group.</p>'}</section>`;
 }
 
 function eventStatus(ev, my) {
   const st = my.removed ? '<span class="app-pill bad">Not in this week</span>'
-    : my.vote === 'yes' ? '<span class="app-pill ok">✅ You\'re in</span>' : my.vote === 'no' ? '<span class="app-pill">Not this week</span>'
+    : my.vote === 'yes' ? '<span class="app-pill ok">✅ You\'re in</span>' : my.vote === 'no' ? '<span class="app-pill">I can\'t come</span>'
       : ev.open ? '<span class="app-pill warn">Not answered yet</span>' : '<span class="app-pill">Entries closed</span>';
   return `<div class="app-row">${st}<small class="muted">${ev.going_count} singer${ev.going_count === 1 ? '' : 's'} in</small></div>`;
 }
 
 // ---------- Weekly event: my songs sent, my line-up, edit ----------
 async function viewEvent() {
-  const ev = await currentEvent();
-  if (!ev) { $('view').innerHTML = '<section class="app-card"><h3>No event yet</h3><p class="muted" style="margin:0">The studio posts each week\'s event in the WhatsApp group.</p></section>'; return; }
+  const evs = await activeEvents();
+  if (!evs.length) { $('view').innerHTML = '<section class="app-card"><h3>No event yet</h3><p class="muted" style="margin:0">The studio posts each week\'s event in the WhatsApp group.</p></section>'; return; }
+  const ev = evs.find((x) => String(x.id) === routeArg) || evs[0];
+  // One big tab per event (Saturday / Sunday …): just the day and date.
+  const tabs = evs.length > 1 ? `<nav class="app-chips app-ev-tabs" role="tablist">${evs.map((x) => `<a class="chip ev-day ${x === ev ? 'on' : ''}" role="tab" aria-selected="${x === ev}" href="#event:${x.id}">
+    <span>${esc(evDay(x))}</span><small>${esc(evDate(x))}</small></a>`).join('')}</nav>` : '';
   const my = ev.me || {}, m = me.member;
   const ch = my.choices || { solo: [], duet: [] };
   const songList = (arr) => (arr.length ? `<ol class="app-songs">${arr.map((s, i) => `<li><span class="n">${i + 1}</span><span><b>${esc(s.title)}</b><small>${esc(s.album || '')}</small></span><span></span></li>`).join('')}</ol>` : '<p class="muted" style="margin:6px 0 0">None</p>');
   const lu = ev.published && my.vote === 'yes' ? my.lineup || [] : null;
   const canEdit = ev.open && !my.removed;
-  $('view').innerHTML = `
+  $('view').innerHTML = `${tabs}
     <section class="app-card"><div class="app-ev-title"><b>${esc(ev.title)}</b><small>📅 ${esc(App.fmtDate(ev.event_date, { weekday: 'long', day: 'numeric', month: 'short' }))}${ev.event_time ? ` · ⏰ ${esc(ev.event_time)}` : ''}${ev.venue ? `<br>📍 ${esc(ev.venue)}` : ''}</small></div>
       ${ev.notes ? `<p class="app-note">${esc(ev.notes)}</p>` : ''}
       ${eventStatus(ev, my)}
       ${my.removed && my.note ? `<div class="alert alert-warn" style="margin:10px 0 0">💬 ${esc(my.note)}</div>` : ''}
-      ${canEdit ? `<a class="btn btn-primary btn-block btn-lg" href="#event-edit" style="margin-top:14px">${my.vote ? '✏️ Change my answer / songs' : '🎤 I\'m in – add my songs'}</a>` : ''}</section>
+      ${canEdit ? `<a class="btn btn-primary btn-block btn-lg" href="#event-edit:${ev.id}" style="margin-top:14px">${my.vote ? '✏️ Change my answer / songs' : '🎤 I\'m in – add my songs'}</a>` : ''}</section>
     <section class="app-card"><div class="app-card-head"><h3>🎵 Line-up – my songs</h3>${lu ? `<small class="muted">${lu.length}</small>` : ''}</div>
       ${lu ? (lu.length ? `<ul class="app-lineup">${lu.map((r) => { const partner = r.male_id === m.id ? r.female_name : r.male_name; return `<li><span><b>${esc(r.title)}</b><small class="muted"> ${esc(r.album || '')}</small></span><small>${r.male_id && r.female_id ? `with <b>${esc(partner)}</b>` : 'Solo'}</small></li>`; }).join('')}</ul>`
         : '<p class="muted" style="margin:0">No songs assigned to you yet.</p>')
